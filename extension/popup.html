@@ -10,33 +10,55 @@
   <div class="container">
     <header class="header">
       <div class="title-row">
-        <span class="logo">⚡</span>
-        <h1>EdgePilot MCP</h1>
+        <div class="logo-dot"></div>
+        <div>
+          <h1>EdgePilot MCP</h1>
+          <p class="subtitle">AI Browser &amp; Mouse Bridge</p>
+        </div>
       </div>
-      <span id="status-badge" class="badge disconnected">Disconnected</span>
+      <span id="status-badge" class="badge disconnected">
+        <span class="pulse"></span>
+        <span id="status-text">Disconnected</span>
+      </span>
     </header>
 
-    <section class="card">
-      <label for="port-input">MCP Bridge Port</label>
-      <div class="port-row">
-        <input id="port-input" type="number" min="1024" max="65535" value="8765" />
-        <button id="save-port-btn" class="secondary">Apply</button>
-      </div>
-    </section>
-
-    <section class="card info">
-      <div class="row">
-        <span class="label">Attached Tab ID</span>
-        <span id="tab-id" class="value">None</span>
-      </div>
-      <p class="hint">
-        Load this extension in <code>edge://extensions</code> and start the local MCP server with <code>node server/index.js</code>.
-      </p>
-    </section>
-
-    <div class="actions">
-      <button id="toggle-btn" class="primary">Connect</button>
+    <div id="error-banner" class="banner hidden">
+      <span id="error-text"></span>
     </div>
+
+    <section class="card">
+      <div class="card-header">
+        <span>MCP WebSocket Bridge</span>
+        <code id="ws-url">ws://127.0.0.1:8765</code>
+      </div>
+      <div class="port-row">
+        <input id="port-input" type="number" min="1024" max="65535" value="8765" aria-label="Bridge Port" />
+        <button id="save-port-btn" class="btn secondary">Save Port</button>
+      </div>
+      <div class="btn-row">
+        <button id="toggle-btn" class="btn primary">Connect</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <span>Attached Tab</span>
+        <span id="tab-id" class="pill">None</span>
+      </div>
+      <p id="tab-title" class="tab-title">No tab attached yet (auto-attaches on first AI command).</p>
+      <div class="btn-row">
+        <button id="attach-btn" class="btn secondary">Attach Active Tab</button>
+        <button id="detach-btn" class="btn ghost" disabled>Detach</button>
+      </div>
+    </section>
+
+    <section class="card compact">
+      <div class="card-header">
+        <span>Start Local MCP Server</span>
+        <button id="copy-cmd-btn" class="btn-link">Copy</button>
+      </div>
+      <code id="start-cmd" class="cmd-box">npm start</code>
+    </section>
   </div>
   <script src="popup.js"></script>
 </body>

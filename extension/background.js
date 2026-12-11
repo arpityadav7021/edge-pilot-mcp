@@ -2,43 +2,113 @@ const DEFAULT_PORT = 8765;
 const RECONNECT_ALARM = 'edgepilot-reconnect';
 
 let ws = null;
-let connected = false;
+let status = 'disconnected'; // 'disconnected' | 'connecting' | 'connected'
+let lastError = null;
 let attachedTabId = null;
 let manualDisconnect = false;
+let reconnectTimer = null;
+let reconnectAttempts = 0;
 
 async function getConfig() {
-  const data = await chrome.storage.local.get({ port: DEFAULT_PORT, autoConnect: true });
-  return data;
+  return chrome.storage.local.get({ port: DEFAULT_PORT, autoConnect: true });
 }
 
-function updateBadge(isConnected) {
-  chrome.action.setBadgeText({ text: isConnected ? 'ON' : '' });
-  chrome.action.setBadgeBackgroundColor({ color: isConnected ? '#10b981' : '#6b7280' });
+function updateBadge(nextStatus) {
+  if (nextStatus === 'connected') {
+    chrome.action.setBadgeText({ text: 'ON' });
+    chrome.action.setBadgeBackgroundColor({ color: '#10b981' });
+  } else if (nextStatus === 'connecting') {
+    chrome.action.setBadgeText({ text: '...' });
+    chrome.action.setBadgeBackgroundColor({ color: '#f59e0b' });
+  } else {
+    chrome.action.setBadgeText({ text: 'OFF' });
+    chrome.action.setBadgeBackgroundColor({ color: '#ef4444' });
+  }
+}
+
+function broadcastState() {
+  getStatePayload().then((payload) => {
+    chrome.runtime.sendMessage({ type: 'state_changed', state: payload }).catch(() => {});
+  });
+}
+
+function setStatus(nextStatus, errorMsg = null) {
+  status = nextStatus;
+  lastError = errorMsg;
+  updateBadge(nextStatus);
+  broadcastState();
+}
+
+async function getStatePayload() {
+  const cfg = await getConfig();
+  let attachedTab = null;
+  if (attachedTabId !== null) {
+    try {
+      const t = await chrome.tabs.get(attachedTabId);
+      attachedTab = { id: t.id, title: t.title, url: t.url };
+    } catch {
+      attachedTabId = null;
+    }
+  }
+  return {
+    connected: status === 'connected',
+    status,
+    lastError,
+    attachedTabId,
+    attachedTab,
+    port: cfg.port
+  };
+}
+
+function clearReconnectTimers() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  chrome.alarms.clear(RECONNECT_ALARM);
+}
+
+function scheduleReconnect() {
+  if (manualDisconnect) return;
+  clearReconnectTimers();
+  reconnectAttempts += 1;
+  const delayMs = Math.min(15000, 1500 * Math.pow(1.5, Math.min(reconnectAttempts, 5)));
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connectWebSocket();
+  }, delayMs);
+  // Fallback alarm in case the MV3 service worker suspends
+  chrome.alarms.create(RECONNECT_ALARM, { periodInMinutes: 1 });
 }
 
 async function connectWebSocket() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
     return;
   }
+  clearReconnectTimers();
   const { port } = await getConfig();
   manualDisconnect = false;
+  setStatus('connecting', null);
 
+  let socket;
   try {
-    ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    socket = new WebSocket(`ws://127.0.0.1:${port}`);
+    ws = socket;
   } catch (err) {
-    connected = false;
-    updateBadge(false);
+    ws = null;
+    setStatus('disconnected', err?.message || 'Failed to create WebSocket');
     scheduleReconnect();
     return;
   }
 
-  ws.onopen = () => {
-    connected = true;
-    updateBadge(true);
+  socket.onopen = () => {
+    if (ws !== socket) return;
+    reconnectAttempts = 0;
+    setStatus('connected', null);
     sendHello();
   };
 
-  ws.onmessage = async (event) => {
+  socket.onmessage = async (event) => {
     let msg;
     try {
       msg = JSON.parse(event.data);
@@ -50,43 +120,46 @@ async function connectWebSocket() {
 
     try {
       const result = await handleCommand(msg.method, msg.params || {});
-      ws.send(JSON.stringify({ id: msg.id, result }));
+      if (ws === socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ id: msg.id, result }));
+      }
     } catch (err) {
-      ws.send(JSON.stringify({
-        id: msg.id,
-        error: { message: err?.message || String(err) }
-      }));
+      if (ws === socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({
+          id: msg.id,
+          error: { message: err?.message || String(err) }
+        }));
+      }
     }
   };
 
-  ws.onclose = () => {
-    connected = false;
+  socket.onclose = () => {
+    if (ws !== socket) return;
     ws = null;
-    updateBadge(false);
+    const msg = manualDisconnect
+      ? null
+      : `Bridge not reachable on ws://127.0.0.1:${port}`;
+    setStatus('disconnected', msg);
     if (!manualDisconnect) {
       scheduleReconnect();
     }
   };
 
-  ws.onerror = () => {
-    connected = false;
-    updateBadge(false);
+  socket.onerror = () => {
+    if (ws !== socket) return;
+    lastError = `Cannot connect to ws://127.0.0.1:${port}`;
   };
 }
 
 function disconnectWebSocket() {
   manualDisconnect = true;
-  chrome.alarms.clear(RECONNECT_ALARM);
+  clearReconnectTimers();
   if (ws) {
-    ws.close();
+    const old = ws;
     ws = null;
+    old.close();
   }
-  connected = false;
-  updateBadge(false);
-}
-
-function scheduleReconnect() {
-  chrome.alarms.create(RECONNECT_ALARM, { delayInMinutes: 0.08 });
+  setStatus('disconnected', null);
 }
 
 async function sendHello() {
@@ -126,6 +199,16 @@ async function ensureDebugger(tabId) {
   }
   await chrome.debugger.attach({ tabId }, '1.3');
   attachedTabId = tabId;
+  broadcastState();
+}
+
+async function detachDebugger() {
+  if (attachedTabId !== null) {
+    const id = attachedTabId;
+    attachedTabId = null;
+    await chrome.debugger.detach({ tabId: id }).catch(() => {});
+    broadcastState();
+  }
 }
 
 function sendCdp(tabId, method, params = {}) {
@@ -209,7 +292,7 @@ async function handleCommand(method, params) {
     case 'status': {
       const tab = await getTargetTab(params.tabId).catch(() => null);
       return {
-        connected: true,
+        connected: status === 'connected',
         attachedTabId,
         activeTab: tab ? { id: tab.id, url: tab.url, title: tab.title, width: tab.width, height: tab.height } : null
       };
@@ -448,36 +531,48 @@ async function handleCommand(method, params) {
 chrome.debugger.onDetach.addListener((source) => {
   if (source.tabId === attachedTabId) {
     attachedTabId = null;
+    broadcastState();
   }
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === RECONNECT_ALARM) {
+  if (alarm.name === RECONNECT_ALARM && !manualDisconnect) {
     connectWebSocket();
   }
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type === 'get_state') {
-    getConfig().then((cfg) => {
-      sendResponse({ connected, attachedTabId, port: cfg.port });
-    });
+    getStatePayload().then(sendResponse);
     return true;
   }
   if (message?.type === 'connect') {
-    connectWebSocket().then(() => sendResponse({ ok: true }));
+    reconnectAttempts = 0;
+    connectWebSocket().then(() => getStatePayload().then(sendResponse));
     return true;
   }
   if (message?.type === 'disconnect') {
     disconnectWebSocket();
-    sendResponse({ ok: true });
-    return false;
+    getStatePayload().then(sendResponse);
+    return true;
+  }
+  if (message?.type === 'attach_active_tab') {
+    getTargetTab()
+      .then((tab) => ensureDebugger(tab.id))
+      .then(() => getStatePayload())
+      .then(sendResponse)
+      .catch((err) => sendResponse({ error: err?.message || String(err) }));
+    return true;
+  }
+  if (message?.type === 'detach_tab') {
+    detachDebugger().then(() => getStatePayload().then(sendResponse));
+    return true;
   }
   if (message?.type === 'set_port') {
     chrome.storage.local.set({ port: Number(message.port) || DEFAULT_PORT }).then(() => {
       disconnectWebSocket();
-      connectWebSocket();
-      sendResponse({ ok: true });
+      reconnectAttempts = 0;
+      connectWebSocket().then(() => getStatePayload().then(sendResponse));
     });
     return true;
   }
