@@ -1,0 +1,27 @@
+{
+  "name": "edge-pilot-mcp",
+  "version": "1.0.0",
+  "description": "Microsoft Edge & Chrome Manifest V3 extension + zero-dependency MCP server for AI mouse control, drag-and-drop, and live browser automation.",
+  "type": "module",
+  "main": "server/index.js",
+  "bin": {
+    "edge-pilot-mcp": "./server/index.js"
+  },
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": [
+    "mcp",
+    "microsoft-edge",
+    "chrome-extension",
+    "browser-automation",
+    "drag-and-drop",
+    "cdp",
+    "antigravity"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

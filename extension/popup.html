@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EdgePilot MCP</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="title-row">
+        <span class="logo">⚡</span>
+        <h1>EdgePilot MCP</h1>
+      </div>
+      <span id="status-badge" class="badge disconnected">Disconnected</span>
+    </header>
+
+    <section class="card">
+      <label for="port-input">MCP Bridge Port</label>
+      <div class="port-row">
+        <input id="port-input" type="number" min="1024" max="65535" value="8765" />
+        <button id="save-port-btn" class="secondary">Apply</button>
+      </div>
+    </section>
+
+    <section class="card info">
+      <div class="row">
+        <span class="label">Attached Tab ID</span>
+        <span id="tab-id" class="value">None</span>
+      </div>
+      <p class="hint">
+        Load this extension in <code>edge://extensions</code> and start the local MCP server with <code>node server/index.js</code>.
+      </p>
+    </section>
+
+    <div class="actions">
+      <button id="toggle-btn" class="primary">Connect</button>
+    </div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
